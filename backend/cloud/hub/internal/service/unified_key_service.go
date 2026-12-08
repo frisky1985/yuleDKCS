@@ -18,6 +18,7 @@ type UnifiedKeyService struct {
 	adapterRegistry *adapter.Registry
 	unifiedMgr     *unified.Manager
 	logger         *zap.Logger
+	keyStore       KeyStore
 }
 
 // NewUnifiedKeyService 创建统一密钥服务
@@ -37,7 +38,14 @@ func NewUnifiedKeyService(registry *adapter.Registry, logger *zap.Logger) *Unifi
 		adapterRegistry: registry,
 		unifiedMgr:     unifiedMgr,
 		logger:         logger.With(zap.String("service", "UnifiedKey")),
+		keyStore:       NewInMemoryKeyStore(),
 	}
+}
+
+// WithKeyStore sets a custom key store implementation.
+func (s *UnifiedKeyService) WithKeyStore(ks KeyStore) *UnifiedKeyService {
+	s.keyStore = ks
+	return s
 }
 
 // ============================================================
@@ -104,8 +112,9 @@ func (s *UnifiedKeyService) NegotiateProtocol(ctx context.Context, req *Negotiat
 // 密钥管理 API (使用 unified 层)
 // ============================================================
 
-// BindKey 统一密钥绑定
-// 先协商 → 再绑定，自动路由到对应协议适配器
+// BindKey 统一密钥绑定。
+// 适配器选择、响应校验、元数据持久化统一走 bindKeyCore/persistBoundKey，
+// 保证与生产实际注册的 KeyManagementService 完全同构，不产生第二条路径。
 func (s *UnifiedKeyService) BindKey(ctx context.Context, req *pb.BindKeyRequest) (*pb.BindKeyResponse, error) {
 	s.logger.Info("BindKey",
 		zap.String("vehicle_id", req.VehicleId),
@@ -114,45 +123,23 @@ func (s *UnifiedKeyService) BindKey(ctx context.Context, req *pb.BindKeyRequest)
 		zap.String("protocol", req.Protocol.String()),
 	)
 
-	// 1. 从 adapter registry 获取厂商适配器
-	vendorStr := req.Vendor.String()
-	protoStr := req.Protocol.String()
+	resp := bindKeyCore(ctx, s.adapterRegistry, s.logger, req)
 
-	a, ok := s.adapterRegistry.Get(vendorStr, protoStr)
-	if !ok {
-		// 回退: 按厂商查找
-		a, ok = s.adapterRegistry.GetByVendor(vendorStr)
-		if !ok {
-			return &pb.BindKeyResponse{
-				ErrorCode: "ADAPTER_NOT_FOUND",
-				ErrorMsg:  fmt.Sprintf("no adapter for vendor %s", vendorStr),
-			}, nil
+	if resp.ErrorCode != "" {
+		s.auditLog(ctx, "bind_key", req.UserId, req.VehicleId, "", resp.ErrorCode)
+		return resp, nil
+	}
+
+	persistBoundKey(ctx, s.keyStore, s.logger, req, resp)
+
+	// 记录协商会话的协议归属（仅会话态，不影响绑定结果）
+	if s.unifiedMgr != nil {
+		sessionID := fmt.Sprintf("sess-%s-%d", req.DeviceId, time.Now().UnixMilli())
+		if session, ok := s.unifiedMgr.GetSession(sessionID); ok {
+			session.Protocol = unified.ProtocolFromProto(req.Protocol)
 		}
 	}
 
-	// 2. 通过 unified 层路由 (使用协议协商结果)
-	sessionID := fmt.Sprintf("sess-%s-%d", req.DeviceId, time.Now().UnixMilli())
-	
-	// 3. 委托给厂商适配器执行绑定
-	resp, err := a.BindKey(ctx, req)
-	if err != nil {
-		s.logger.Error("BindKey adapter error", zap.Error(err))
-		return &pb.BindKeyResponse{
-			ErrorCode: "ADAPTER_ERROR",
-			ErrorMsg:  err.Error(),
-		}, nil
-	}
-
-	// 4. 记录会话
-	device := unified.FromBindRequest(req)
-	proto := unified.ProtocolFromProto(req.Protocol)
-	if s, ok := s.unifiedMgr.GetSession(sessionID); ok {
-		s.Protocol = proto
-	}
-	_ = device
-	_ = proto
-
-	// 5. 审计日志
 	s.auditLog(ctx, "bind_key", req.UserId, req.VehicleId, resp.Key.KeyId, "success")
 
 	return resp, nil

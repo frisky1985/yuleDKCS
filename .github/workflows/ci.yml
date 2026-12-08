@@ -367,3 +367,37 @@ jobs:
           echo "║  dkcs: ✓                                         ║"
           echo "║  hub:  ✓                                         ║"
           echo "╚════════════════════════════════════════════════════╝"
+
+  # ═══════════════════════════════════════════════════════════════════════
+  # L2 — 数据库迁移可执行性（真实 PostgreSQL）
+  # ═══════════════════════════════════════════════════════════════════════
+
+  l2-migrations:
+    name: L2 — Migrations Apply Cleanly (PostgreSQL 16)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: yuledkcs
+          POSTGRES_PASSWORD: test-password
+          POSTGRES_DB: yuledkcs_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U yuledkcs"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+
+      - name: Apply migrations on fresh database
+        working-directory: backend/cloud/hub
+        env:
+          TEST_DATABASE_URL: postgres://yuledkcs:test-password@localhost:5432/yuledkcs_test?sslmode=disable
+        run: go test ./migrations/ -run TestMigrationsApplyCleanly -v

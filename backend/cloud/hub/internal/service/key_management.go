@@ -239,50 +239,17 @@ func (s *KeyManagementService) BindKey(ctx context.Context, req *pb.BindKeyReque
 		zap.String("vehicle_id", req.VehicleId),
 		zap.String("user_id", req.UserId),
 		zap.String("vendor", req.Vendor.String()),
+		zap.String("protocol", req.Protocol.String()),
 	)
 
-	// 查找对应适配器
-	a, ok := s.registry.GetByVendor(req.Vendor.String())
-	if !ok {
-		return &pb.BindKeyResponse{
-			ErrorCode: "ADAPTER_NOT_FOUND",
-			ErrorMsg:  fmt.Sprintf("no adapter for vendor %s", req.Vendor),
-		}, nil
+	resp := bindKeyCore(ctx, s.registry, s.logger, req)
+
+	if resp.ErrorCode != "" {
+		s.auditLog(ctx, "bind_key", req.UserId, req.VehicleId, "", resp.ErrorCode)
+		return resp, nil
 	}
 
-	// 委托给厂商适配器
-	resp, err := a.BindKey(ctx, req)
-	if err != nil {
-		s.logger.Error("BindKey adapter error", zap.Error(err))
-		return &pb.BindKeyResponse{
-			ErrorCode: "ADAPTER_ERROR",
-			ErrorMsg:  err.Error(),
-		}, nil
-	}
-
-	// 存储密钥 owner 元数据
-	if resp != nil && resp.Key != nil && resp.Key.KeyId != "" {
-		keyID := resp.Key.KeyId
-		keyRecord := &KeyRecord{
-			KeyID:       keyID,
-			OwnerUserID: req.UserId,
-			VehicleID:   req.VehicleId,
-			Vendor:      req.Vendor.String(),
-			Status:      KeyStatusActive,
-			AccessBits:  accessLevelToBits(req.AccessLevel),
-			CreatedAt:   time.Now().UnixMilli(),
-		}
-		if err := s.keyStore.SetKey(ctx, keyRecord); err != nil {
-			s.logger.Error("BindKey: failed to persist key metadata",
-				zap.String("key_id", keyID),
-				zap.Error(err),
-			)
-			// 非致命错误，审计日志中标记
-			s.auditLog(ctx, "bind_key_store_failed", req.UserId, req.VehicleId, keyID, "metadata_write_failed")
-		}
-	}
-
-	// 写入审计日志
+	persistBoundKey(ctx, s.keyStore, s.logger, req, resp)
 	s.auditLog(ctx, "bind_key", req.UserId, req.VehicleId, resp.Key.KeyId, "success")
 
 	return resp, nil
