@@ -17,6 +17,7 @@ namePrefix: ""
 resources:
   - namespace.yaml
   - secrets.yaml
+  - networkpolicy.yaml
   - pdb.yaml
   - ingress.yaml
 

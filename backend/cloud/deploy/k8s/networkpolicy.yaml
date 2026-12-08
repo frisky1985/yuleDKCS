@@ -1,0 +1,95 @@
+---
+# ─────────────────────────────────────────────────────────────
+# Hub 入站隔离
+#
+# 目标：gRPC(9090) 不再具备集群内任意可达性。
+# NetworkPolicy 为叠加语义：下面三条 allow 策略与 deny 策略同时生效，
+# 最终结果是"仅放行明确列出的来源 + 端口"。
+# ─────────────────────────────────────────────────────────────
+
+# 1) 默认拒绝：选中 hub Pod 且不声明任何 allow 规则
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: hub-default-deny-ingress
+  namespace: dkcs-prod
+spec:
+  podSelector:
+    matchLabels:
+      app: hub
+  policyTypes:
+    - Ingress
+  ingress: []
+
+---
+# 2) 放行南北向 REST：仅来自 ingress-nginx 命名空间
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: hub-allow-rest-from-ingress
+  namespace: dkcs-prod
+spec:
+  podSelector:
+    matchLabels:
+      app: hub
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ingress-nginx
+      ports:
+        - protocol: TCP
+          port: 8080
+
+---
+# 3) 放行指标采集：仅 Prometheus 所在命名空间
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: hub-allow-metrics
+  namespace: dkcs-prod
+spec:
+  podSelector:
+    matchLabels:
+      app: hub
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+        - podSelector:
+            matchLabels:
+              app: prometheus
+      ports:
+        - protocol: TCP
+          port: 9093
+
+---
+# 4) 内部 gRPC：仅允许同命名空间的 dkcs 访问
+#
+# 网关与 gRPC 服务同进程，走 localhost，不受本策略影响；
+# 该规则只服务于未来 dkcs -> hub 的内部调用，且必须同时满足 mTLS 客户端证书校验。
+# 若确认没有跨 Pod 调用，可直接删除本策略，使 9090 在集群内完全不可达。
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: hub-allow-grpc-from-dkcs
+  namespace: dkcs-prod
+spec:
+  podSelector:
+    matchLabels:
+      app: hub
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: dkcs
+      ports:
+        - protocol: TCP
+          port: 9090

@@ -58,6 +58,17 @@ spec:
                 secretKeyRef:
                   name: dkcs-secrets
                   key: internal-grpc-secret
+            # ── 内部 gRPC mTLS（生产必需）──
+            # 前置：创建 Secret hub-grpc-tls，包含 tls.crt / tls.key / ca.crt，
+            # 且证书需同时具备 serverAuth 与 clientAuth 用途（网关复用同一证书）。
+            # 然后在容器内挂载到 /etc/grpc-tls 并取消以下注释，
+            # 最后在 ConfigMap 设置 TLS_REQUIRED=1 强制校验（缺失即拒绝启动）。
+            # - name: GRPC_TLS_CERT_FILE
+            #   value: /etc/grpc-tls/tls.crt
+            # - name: GRPC_TLS_KEY_FILE
+            #   value: /etc/grpc-tls/tls.key
+            # - name: GRPC_TLS_CLIENT_CA_FILE
+            #   value: /etc/grpc-tls/ca.crt
             # P1-2 管理 API 管理员凭据（fail-closed：未配置时 Hub 拒绝启动）
             - name: ADMIN_USERNAME
               valueFrom:

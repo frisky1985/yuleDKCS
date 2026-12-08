@@ -15,7 +15,6 @@ import (
 
 	"go.uber.org/zap"
 	"google.golang.org/grpc"
-	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/keepalive"
 	"google.golang.org/grpc/reflection"
 
@@ -118,7 +117,17 @@ func main() {
 		logger.Warn("INTERNAL_GRPC_SECRET not set — using ephemeral in-process secret (dev only)")
 	}
 
-	grpcSrv, gw := setupHubGRPCServerWithStores(logger, pgStore, pgStore, internalSecret)
+	// ── 内部 gRPC mTLS ──
+	// 生产必须启用: 无证书即拒绝启动; 开发未配置时保持明文 (仍强制 HMAC 身份信封)。
+	grpcTLS, err := loadGRPCTLS()
+	if err != nil {
+		logger.Fatal("invalid gRPC TLS configuration", zap.Error(err))
+	}
+	if grpcTLS == nil && tlsRequired {
+		logger.Fatal("gRPC mTLS must be configured in production (TLS_REQUIRED=1) — refusing to start")
+	}
+
+	grpcSrv, gw := setupHubGRPCServerWithStores(logger, pgStore, pgStore, internalSecret, grpcTLS)
 
 	// [P1-2] JWT_SECRET: 管理端 HS256 令牌签名密钥 (Serve() 中还有空值/弱密钥检查)
 	gw.WithJWTSecret(os.Getenv("JWT_SECRET"))
@@ -175,7 +184,7 @@ func main() {
 	// 缺失时所有 /api/v1 管理端点 (keys/devices/shares/mailbox) 返回 503 GRPC_UNAVAILABLE。
 	// grpc.NewClient 为惰性连接, 可在 Serve 之前创建; 与服务端监听地址保持一致。
 	grpcTarget := net.JoinHostPort("localhost", strconv.Itoa(lis.Addr().(*net.TCPAddr).Port))
-	grpcConn, err := grpc.NewClient(grpcTarget, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	grpcConn, err := grpc.NewClient(grpcTarget, grpcTLS.dialOptionOrInsecure())
 	if err != nil {
 		logger.Fatal("failed to create gRPC client connection", zap.String("target", grpcTarget), zap.Error(err))
 	}
@@ -212,7 +221,7 @@ func main() {
 // Extracted for testability — returns the gRPC server and REST gateway.
 // Uses in-memory stores (no persistence).
 func setupHubGRPCServer(logger *zap.Logger) (*grpc.Server, *gateway.RESTGateway) {
-	return setupHubGRPCServerWithStores(logger, nil, nil, nil)
+	return setupHubGRPCServerWithStores(logger, nil, nil, nil, nil)
 }
 
 // setupHubGRPCServerWithStores 与 setupHubGRPCServer 相同，但注入持久化存储。
@@ -222,6 +231,7 @@ func setupHubGRPCServerWithStores(
 	keyStore service.KeyStore,
 	mailboxStore relay.MailboxStore,
 	internalSecret []byte,
+	tlsCfg *grpcTLSConfig,
 ) (*grpc.Server, *gateway.RESTGateway) {
 	// ── gRPC Server ──
 	kaParams := keepalive.ServerParameters{
@@ -232,13 +242,17 @@ func setupHubGRPCServerWithStores(
 		Timeout:               10 * time.Second,
 	}
 
-	grpcSrv := grpc.NewServer(
+	serverOpts := []grpc.ServerOption{
 		grpc.KeepaliveParams(kaParams),
-		grpc.MaxRecvMsgSize(4*1024*1024),
-		grpc.MaxSendMsgSize(4*1024*1024),
+		grpc.MaxRecvMsgSize(4 * 1024 * 1024),
+		grpc.MaxSendMsgSize(4 * 1024 * 1024),
 		grpc.ChainUnaryInterceptor(grpcsecurity.UnaryServerInterceptor(internalSecret)),
 		grpc.ChainStreamInterceptor(grpcsecurity.StreamServerInterceptor(internalSecret)),
-	)
+	}
+	if tlsCfg != nil {
+		serverOpts = append(serverOpts, tlsCfg.serverOption)
+	}
+	grpcSrv := grpc.NewServer(serverOpts...)
 
 	// ── Adapters ──
 	adapterRegistry := adapter.NewRegistry(logger)
