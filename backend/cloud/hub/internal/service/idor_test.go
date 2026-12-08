@@ -10,7 +10,21 @@ import (
 
 	pb "github.com/frisky1985/yuleDKCS/backend/cloud/hub/api/v1"
 	"github.com/frisky1985/yuleDKCS/backend/cloud/hub/internal/adapter"
+	"github.com/frisky1985/yuleDKCS/backend/cloud/hub/internal/grpcsecurity"
 )
+
+// 生产身份解析只接受拦截器写入 context 的身份：裸 metadata 必须视为未认证。
+// 该用例临时恢复真实解析器，验证 TestMain 的覆盖没有掩盖真实语义。
+func TestBusinessLayerIgnoresRawMetadata(t *testing.T) {
+	orig := identityReader
+	identityReader = grpcsecurity.IdentityFromContext
+	t.Cleanup(func() { identityReader = orig })
+
+	_, _, err := requireSelf(bindAuthCtx("user-1", "user"), "user-1")
+	if status.Code(err) != codes.Unauthenticated {
+		t.Fatalf("raw metadata must not authenticate, got %v", err)
+	}
+}
 
 // adminCtx 用于业务逻辑测试：管理员可代表任意请求体中的用户，
 // 避免每个用例都要构造与被操作对象一致的身份。

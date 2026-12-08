@@ -8,12 +8,12 @@ import (
 
 	"go.uber.org/zap"
 	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
 	pb "github.com/frisky1985/yuleDKCS/backend/cloud/hub/api/v1"
 	"github.com/frisky1985/yuleDKCS/backend/cloud/hub/internal/adapter"
 	hub_error "github.com/frisky1985/yuleDKCS/backend/cloud/hub/internal/error"
+	"github.com/frisky1985/yuleDKCS/backend/cloud/hub/internal/grpcsecurity"
 )
 
 // PushPayload represents a push notification payload sent to mobile devices.
@@ -178,23 +178,21 @@ func (s *KeyManagementService) WithPushService(ps PushService) *KeyManagementSer
 
 // ── User / Role Extraction Helpers ──
 
-// extractUserFromContext 返回调用方身份。
+// identityReader 解析调用方身份。
 //
-// 只信任经过 grpcsecurity 拦截器重建的 metadata: 拦截器验签后会覆盖
-// user_id / user_role，任何未携带有效签名信封的请求在进入业务层前即被拒绝。
-// 因此这里读到的身份不可由客户端自行声明。
+// 生产路径只认 gRPC 拦截器验签后写入 context 的身份；metadata 即使存在也不采信，
+// 从而把"必须经过拦截器"从隐含约定变成代码不变式。
+//
+// 单元测试不经过拦截器，由 TestMain 覆盖为 metadata 读取（见 main_test.go）。
+var identityReader = grpcsecurity.IdentityFromContext
+
+// extractUserFromContext 返回经验证的身份；ok 语义由 identityReader 决定。
 func extractUserFromContext(ctx context.Context) (userID, role string) {
-	md, ok := metadata.FromIncomingContext(ctx)
+	id, ok := identityReader(ctx)
 	if !ok {
 		return "", ""
 	}
-	if v := md.Get("user_id"); len(v) > 0 {
-		userID = v[0]
-	}
-	if v := md.Get("user_role"); len(v) > 0 {
-		role = v[0]
-	}
-	return
+	return id.UserID, id.Role
 }
 
 // isAdminUser checks whether the role extracted from context equals "admin".
