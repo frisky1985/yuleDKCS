@@ -15,6 +15,8 @@ import (
 
 	"go.uber.org/zap"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/health"
+	healthpb "google.golang.org/grpc/health/grpc_health_v1"
 	"google.golang.org/grpc/keepalive"
 	"google.golang.org/grpc/reflection"
 
@@ -349,6 +351,12 @@ func setupHubGRPCServerWithStores(
 
 	// ── Gateway (REST -> gRPC) ──
 	gw := gateway.NewRESTGateway(grpcSrv, logger).WithInternalAuth(internalSecret)
+
+	// ── 标准 gRPC 健康检查 ──
+	// 探针、负载均衡器与运维工具依赖 grpc.health.v1.Health；该方法在拦截器中已豁免身份信封。
+	healthSrv := health.NewServer()
+	healthSrv.SetServingStatus("", healthpb.HealthCheckResponse_SERVING)
+	healthpb.RegisterHealthServer(grpcSrv, healthSrv)
 
 	reflection.Register(grpcSrv)
 

@@ -88,16 +88,20 @@ spec:
             limits:
               cpu: {{ .Values.resources.hub.limits.cpu }}
               memory: {{ .Values.resources.hub.limits.memory }}
+          # 使用 REST 侧 /health 而非 grpc 探针：
+          # kubelet 的 grpc 探针为明文，一旦内部 gRPC 启用 mTLS 将必然失败。
           livenessProbe:
-            grpc:
-              port: 9090
+            httpGet:
+              path: /health
+              port: 8080
             initialDelaySeconds: 15
             periodSeconds: 20
             timeoutSeconds: 5
             failureThreshold: 3
           readinessProbe:
-            grpc:
-              port: 9090
+            httpGet:
+              path: /health
+              port: 8080
             initialDelaySeconds: 5
             periodSeconds: 10
             timeoutSeconds: 3

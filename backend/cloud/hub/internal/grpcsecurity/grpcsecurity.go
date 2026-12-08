@@ -147,10 +147,29 @@ func sanitize(ctx context.Context, id Identity) context.Context {
 	return metadata.NewIncomingContext(ctx, clean)
 }
 
+// exemptMethods 免于身份信封校验的方法。
+//
+// 仅限健康检查：Kubernetes 探针、负载均衡器与运维工具无法携带 HMAC 信封，
+// 而该方法只返回 SERVING/NOT_SERVING，不暴露任何业务数据。
+// 新增豁免项必须同样满足"无参数、无数据、只读"。
+var exemptMethods = map[string]struct{}{
+	"/grpc.health.v1.Health/Check": {},
+	"/grpc.health.v1.Health/Watch": {},
+}
+
+func isExempt(fullMethod string) bool {
+	_, ok := exemptMethods[fullMethod]
+	return ok
+}
+
 // UnaryServerInterceptor 校验身份信封并注入可信身份。
 func UnaryServerInterceptor(secret []byte) grpc.UnaryServerInterceptor {
-	return func(ctx context.Context, req interface{}, _ *grpc.UnaryServerInfo,
+	return func(ctx context.Context, req interface{}, info *grpc.UnaryServerInfo,
 		handler grpc.UnaryHandler) (interface{}, error) {
+
+		if isExempt(info.FullMethod) {
+			return handler(ctx, req)
+		}
 
 		md, _ := metadata.FromIncomingContext(ctx)
 		id, err := verify(md, secret, time.Now())
@@ -163,8 +182,12 @@ func UnaryServerInterceptor(secret []byte) grpc.UnaryServerInterceptor {
 
 // StreamServerInterceptor 与 UnaryServerInterceptor 等价，用于流式调用。
 func StreamServerInterceptor(secret []byte) grpc.StreamServerInterceptor {
-	return func(srv interface{}, ss grpc.ServerStream, _ *grpc.StreamServerInfo,
+	return func(srv interface{}, ss grpc.ServerStream, info *grpc.StreamServerInfo,
 		handler grpc.StreamHandler) error {
+
+		if isExempt(info.FullMethod) {
+			return handler(srv, ss)
+		}
 
 		md, _ := metadata.FromIncomingContext(ss.Context())
 		id, err := verify(md, secret, time.Now())
