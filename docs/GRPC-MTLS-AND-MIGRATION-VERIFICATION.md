@@ -7,7 +7,10 @@
 
 代码侧的既有能力见 [grpc_tls.go](../backend/cloud/hub/cmd/hub/grpc_tls.go)、[networkpolicy.yaml](../backend/cloud/deploy/k8s/networkpolicy.yaml)、[003_billing_core.sql](../backend/cloud/hub/migrations/003_billing_core.sql)。
 
-> 验证状态说明：本文中的 openssl 命令已在本机实际执行并记录真实输出；PostgreSQL 迁移命令**未在本机执行**（本机无 PG），命令依据 [migrations_test.go](../backend/cloud/hub/migrations/migrations_test.go) 与 CI 任务 `l2-migrations` 编写。
+> 验证状态说明：
+> - openssl 命令已在本机实际执行，文中输出为真实记录；
+> - PostgreSQL 部分已在沙箱安装 **PostgreSQL 16.15** 并实际执行：Go 迁移测试通过，手工 001→003 执行、幂等重跑、两条约束负向测试全部验证通过；
+> - 执行过程中发现并修复了一个真实缺陷：`002_seed_data.sql` 依赖 `schema_migrations` 表，而该表原先只由 Go 运行器创建，导致脱离运行器手工执行时 002 必然失败。现已在 `001_init.sql` 中创建该表（详见 8.3）。
 
 ---
 
@@ -261,7 +264,7 @@ kubectl -n dkcs-prod get pods -l app=hub
 go test ./migrations/ -run TestMigrationsApplyCleanly -v
 ```
 
-**首次运行结果需要人工确认**：该任务是在补测试时新增的，还没有绿过一次。若失败，按 8.5 排查。
+**本地已实测通过**（沙箱内 PostgreSQL 16.15）。CI 中该任务尚未绿过一次，首次运行仍需人工确认；若失败，按 8.5 排查。
 
 ### 8.2 本地执行
 
@@ -274,7 +277,14 @@ cd backend/cloud/hub
 go test ./migrations/ -run TestMigrationsApplyCleanly -v
 ```
 
-期望 `--- PASS`。
+期望 `--- PASS`。实测输出：
+
+```
+=== RUN   TestMigrationsApplyCleanly
+--- PASS: TestMigrationsApplyCleanly (0.18s)
+PASS
+ok  	github.com/frisky1985/yuleDKCS/backend/cloud/hub/migrations	0.196s
+```
 
 注意：**未设置 `TEST_DATABASE_URL` 时该测试是 SKIP，不是 PASS**，CI 日志里要看清是 `ok` 还是 `skip`。
 
@@ -292,6 +302,16 @@ psql -v ON_ERROR_STOP=1 -d dkcs_migrate_check -f 003_billing_core.sql
 ```
 
 `ON_ERROR_STOP=1` 必须加，否则 psql 会在报错后继续执行，掩盖问题。
+
+> 补充：`002_seed_data.sql` 会向 `schema_migrations` 写入版本记录，而该表原先只在 Go 运行器中创建。因此**脱离运行器手工执行时 002 会失败**（`relation "schema_migrations" does not exist`）。该问题已在本次验证中发现，并修复为在 `001_init.sql` 开头创建该表（`CREATE TABLE IF NOT EXISTS`，与运行器 DDL 一致），现在手工按 001→003 执行可全通过。
+
+实测结果：
+
+```
+OK 001_init.sql
+OK 002_seed_data.sql
+OK 003_billing_core.sql
+```
 
 核对表数量：
 
@@ -331,23 +351,49 @@ SELECT indexname FROM pg_indexes
 
 应能看到 `uq_payout_active`、`uq_price_active`，以及各表的 `UNIQUE (account_id, idempotency_key)` 等约束索引。
 
-**负向：配额越界必须被拒**
+**负向一：配额越界必须被拒**
 
 ```sql
-INSERT INTO accounts (account_id, status) VALUES ('11111111-1111-1111-1111-111111111111','active');
-INSERT INTO entitlements (account_id, capability, total_quota, used_quota, status)
-VALUES ('11111111-1111-1111-1111-111111111111','share', 1, 2, 'active');
--- 期望：ERROR: new row violates check constraint
+INSERT INTO accounts (external_uid) VALUES ('verify-user-1')
+  ON CONFLICT (external_uid) DO NOTHING;
+INSERT INTO plans (code,name,plan_type,capability,quota,status)
+  VALUES ('VERIFY-SEAT','verify','SEAT','share',1,'active')
+  ON CONFLICT (code) DO NOTHING;
+
+INSERT INTO entitlements (account_id, capability, total_quota, used_quota)
+SELECT account_id,'share',1,2 FROM accounts WHERE external_uid='verify-user-1';
 ```
 
-**负向：订单幂等键重复必须被拒**
+实测输出：
+
+```
+ERROR:  new row for relation "entitlements" violates check constraint "entitlements_check"
+DETAIL:  Failing row contains (..., share, null, 1, 2, ..., active, ...).
+```
+
+**负向二：订单幂等键重复必须被拒**
 
 ```sql
-INSERT INTO orders (account_id, plan_id, amount_cents, status, channel, idempotency_key)
-VALUES ('1111...','<plan>',100,'pending','APP','dup-key');
--- 再次插入同一 (account_id, idempotency_key)
--- 期望：ERROR: duplicate key value violates unique constraint
+INSERT INTO orders (order_no,account_id,plan_id,channel,amount_cents,idempotency_key)
+SELECT 'VERIFY-ORD-1',a.account_id,p.plan_id,'APP',100,'dup-key'
+  FROM accounts a, plans p
+ WHERE a.external_uid='verify-user-1' AND p.code='VERIFY-SEAT';
+
+-- 同一 (account_id, idempotency_key)，不同 order_no
+INSERT INTO orders (order_no,account_id,plan_id,channel,amount_cents,idempotency_key)
+SELECT 'VERIFY-ORD-2',a.account_id,p.plan_id,'APP',100,'dup-key'
+  FROM accounts a, plans p
+ WHERE a.external_uid='verify-user-1' AND p.code='VERIFY-SEAT';
 ```
+
+实测输出：
+
+```
+ERROR:  duplicate key value violates unique constraint "orders_account_id_idempotency_key_key"
+DETAIL:  Key (account_id, idempotency_key)=(..., dup-key) already exists.
+```
+
+注意 `orders` 的 `plan_id` 是 `NOT NULL` 外键，负向测试必须先造出 `plans` 行，否则会先触发外键错误而非唯一约束——这会让测试看起来"通过"但实际没验证到幂等键。
 
 **数据库无法表达的约束**（必须由服务层保证，不能靠 SQL 验证）：
 

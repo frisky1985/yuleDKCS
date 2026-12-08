@@ -4,6 +4,14 @@
 --       test_runs, calibration_profiles
 -- ─────────────────────────────────────────────────────────
 
+-- 迁移版本表
+-- 由迁移运行器与 001 共同保证存在；放在 001 中是为了让 SQL 可脱离 Go 运行器
+-- 直接按 001 → 003 顺序执行（002 会写入本表），也便于手工排查。
+CREATE TABLE IF NOT EXISTS schema_migrations (
+    version    VARCHAR(64) PRIMARY KEY,
+    applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
 -- 租户表
 CREATE TABLE IF NOT EXISTS tenants (
     tenant_id   UUID PRIMARY KEY DEFAULT gen_random_uuid(),
