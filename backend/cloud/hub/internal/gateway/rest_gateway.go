@@ -18,12 +18,12 @@ import (
 	"go.uber.org/zap"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 
 	pb "github.com/frisky1985/yuleDKCS/backend/cloud/hub/api/v1"
+	"github.com/frisky1985/yuleDKCS/backend/cloud/hub/internal/grpcsecurity"
 	"github.com/frisky1985/yuleDKCS/backend/cloud/hub/internal/revocation"
 	"github.com/frisky1985/yuleDKCS/backend/cloud/hub/internal/service"
 	"github.com/frisky1985/yuleDKCS/backend/cloud/hub/internal/token"
@@ -147,6 +147,7 @@ type RESTGateway struct {
 	tlsCertFile   string
 	tlsKeyFile    string
 	revocation    *revocation.Service
+	internalAuth  []byte
 }
 
 func NewRESTGateway(grpcSrv *grpc.Server, logger *zap.Logger) *RESTGateway {
@@ -173,6 +174,13 @@ func (g *RESTGateway) WithOEMJWKS(urls map[string]string) *RESTGateway {
 	} else {
 		g.oemJWKS = nil
 	}
+	return g
+}
+
+// WithInternalAuth 配置内部 gRPC 身份信封的签名密钥。
+// 未配置时网关不会附加身份信封，下游 gRPC 服务将拒绝请求（失败即关闭）。
+func (g *RESTGateway) WithInternalAuth(secret []byte) *RESTGateway {
+	g.internalAuth = secret
 	return g
 }
 
@@ -213,6 +221,10 @@ func (g *RESTGateway) Serve(addr string) error {
 	// [S-01] JWT空密钥防御 — 启动时检查
 	if g.jwtSecret == "" {
 		g.logger.Fatal("JWT_SECRET must be set — refusing to start")
+	}
+	// 有 gRPC 转发但无内部鉴权密钥: 所有下游调用都会被拒绝, 属配置错误
+	if g.grpcConn != nil && len(g.internalAuth) == 0 {
+		g.logger.Fatal("internal gRPC auth secret is not configured — refusing to start")
 	}
 	// 检查是否为默认/弱密钥
 	defaultKeys := []string{"default", "secret", "changeme", "your-secret-key"}
@@ -412,12 +424,10 @@ func (g *RESTGateway) authMiddleware() gin.HandlerFunc {
 		c.Set("user_id", userID)
 		c.Set("user_role", role)
 
-		// Also inject into gRPC metadata for downstream calls
-		md := metadata.Pairs(
-			"user_id", userID,
-			"user_role", role,
+		// 注入经验证的身份信封: 下游 gRPC 服务只信任该签名，不再读裸 metadata
+		c.Request = c.Request.WithContext(
+			grpcsecurity.AppendToOutgoingContext(c.Request.Context(), g.internalAuth, userID, role),
 		)
-		c.Request = c.Request.WithContext(metadata.NewOutgoingContext(c.Request.Context(), md))
 
 		c.Next()
 	}

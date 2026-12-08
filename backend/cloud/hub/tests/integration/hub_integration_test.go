@@ -31,7 +31,11 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 
 	pb "github.com/frisky1985/yuleDKCS/backend/cloud/hub/api/v1"
+	"github.com/frisky1985/yuleDKCS/backend/cloud/hub/internal/grpcsecurity"
 )
+
+// testInternalGRPCSecret 仅用于集成测试: 与 startHubOrSkip 注入的环境变量一致。
+const testInternalGRPCSecret = "integration-internal-grpc-secret-2026"
 
 // ── Helpers ──
 
@@ -186,6 +190,8 @@ func startHubOrSkip(t *testing.T, binary string) func() {
 		"ADMIN_USERNAME=admin",
 		"ADMIN_PASSWORD=integration-admin-pass-2026",
 		"DATABASE_URL="+defaultLocalDatabaseURL(),
+		// 内部 gRPC 鉴权: 未配置时 hub 会生成进程内随机密钥, 测试将无法调用
+		grpcsecurity.EnvSecret+"="+testInternalGRPCSecret,
 	)
 	cmd.Stderr = os.Stderr
 	cmd.Stdout = os.Stdout
@@ -289,9 +295,16 @@ func TestGrpcConnectivity(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
+	// 与服务端使用同一解析规则，避免 hex/base64 与明文解释不一致
+	secretBytes, err := grpcsecurity.SecretFromEnv(testInternalGRPCSecret)
+	if err != nil {
+		t.Fatalf("invalid test internal secret: %v", err)
+	}
+
 	conn, err := grpc.DialContext(ctx,
 		hubGrpcAddr(),
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithPerRPCCredentials(grpcsecurity.PerRPCCredentials(secretBytes, "integration", "admin")),
 		grpc.WithBlock(),
 	)
 	if err != nil {

@@ -163,10 +163,6 @@ ingress:
           pathType: Prefix
           service: hub
           port: 8080
-        - path: /grpc
-          pathType: Prefix
-          service: hub
-          port: 9090
   tls:
     - secretName: dkcs-tls
       hosts:
@@ -180,6 +176,8 @@ secrets:
     password: "change-me-redis-password"
   jwt:
     secret: "change-me-jwt-secret-at-least-32-chars-long"
+  internalGRPC:
+    secret: "change-me-internal-grpc-secret-at-least-32-chars"
   admin:
     username: "change-me-admin-username"
     password: "change-me-admin-password-at-least-16-chars"

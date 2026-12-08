@@ -94,6 +94,8 @@ services:
       - DATABASE_URL=postgres://yuledkcs:${POSTGRES_PASSWORD:-yuledkcs}@postgres:5432/yuledkcs?sslmode=disable
       # Hub 必需: 管理端 HS256 令牌签名密钥 (弱/空值拒绝启动)
       - JWT_SECRET=${JWT_SECRET:?JWT_SECRET is required}
+      # 内部 gRPC 身份信封签名密钥（网关缺少它时拒绝启动）
+      - INTERNAL_GRPC_SECRET=${INTERNAL_GRPC_SECRET:?INTERNAL_GRPC_SECRET is required}
       # Hub 必需: 至少配置一种认证源 — 管理端凭据 或 OEM JWKS (均未配置拒绝启动)
       # - ADMIN_USERNAME=change-me
       # - ADMIN_PASSWORD=change-me-strong-password

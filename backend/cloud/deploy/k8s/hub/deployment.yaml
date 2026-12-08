@@ -52,6 +52,12 @@ spec:
                 secretKeyRef:
                   name: dkcs-secrets
                   key: jwt-secret
+            # 内部 gRPC 身份信封签名密钥（缺失时网关拒绝启动）
+            - name: INTERNAL_GRPC_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: dkcs-secrets
+                  key: internal-grpc-secret
             # P1-2 管理 API 管理员凭据（fail-closed：未配置时 Hub 拒绝启动）
             - name: ADMIN_USERNAME
               valueFrom:

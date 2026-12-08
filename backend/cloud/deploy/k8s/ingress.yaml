@@ -37,13 +37,6 @@ spec:
                 name: hub
                 port:
                   number: 8080
-          - path: /grpc
-            pathType: Prefix
-            backend:
-              service:
-                name: hub
-                port:
-                  number: 9090
           - path: /healthz
             pathType: Exact
             backend:

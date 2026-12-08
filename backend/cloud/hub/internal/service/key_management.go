@@ -178,20 +178,21 @@ func (s *KeyManagementService) WithPushService(ps PushService) *KeyManagementSer
 
 // ── User / Role Extraction Helpers ──
 
-// extractUserFromContext extracts user_id and role from gRPC incoming metadata.
-// The metadata is injected by REST gateway's authMiddleware.
+// extractUserFromContext 返回调用方身份。
+//
+// 只信任经过 grpcsecurity 拦截器重建的 metadata: 拦截器验签后会覆盖
+// user_id / user_role，任何未携带有效签名信封的请求在进入业务层前即被拒绝。
+// 因此这里读到的身份不可由客户端自行声明。
 func extractUserFromContext(ctx context.Context) (userID, role string) {
 	md, ok := metadata.FromIncomingContext(ctx)
 	if !ok {
 		return "", ""
 	}
-	uids := md.Get("user_id")
-	roles := md.Get("user_role")
-	if len(uids) > 0 {
-		userID = uids[0]
+	if v := md.Get("user_id"); len(v) > 0 {
+		userID = v[0]
 	}
-	if len(roles) > 0 {
-		role = roles[0]
+	if v := md.Get("user_role"); len(v) > 0 {
+		role = v[0]
 	}
 	return
 }

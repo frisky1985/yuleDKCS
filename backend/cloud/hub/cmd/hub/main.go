@@ -24,6 +24,7 @@ import (
 	"github.com/frisky1985/yuleDKCS/backend/cloud/hub/internal/adapter"
 	"github.com/frisky1985/yuleDKCS/backend/cloud/hub/internal/adapter/s2s"
 	"github.com/frisky1985/yuleDKCS/backend/cloud/hub/internal/gateway"
+	"github.com/frisky1985/yuleDKCS/backend/cloud/hub/internal/grpcsecurity"
 	hub_logger "github.com/frisky1985/yuleDKCS/backend/cloud/hub/internal/logger"
 	"github.com/frisky1985/yuleDKCS/backend/cloud/hub/internal/relay"
 	"github.com/frisky1985/yuleDKCS/backend/cloud/hub/internal/revocation"
@@ -95,7 +96,29 @@ func main() {
 	}
 	defer pgStore.Close()
 
-	grpcSrv, gw := setupHubGRPCServerWithStores(logger, pgStore, pgStore)
+	// 生产环境判定: gRPC 鉴权与 TLS 均以此为准
+	tlsRequired := os.Getenv("TLS_REQUIRED") == "1" || os.Getenv("TLS_REQUIRED") == "true"
+
+	// ── 内部 gRPC 鉴权密钥 ──
+	// gRPC 端口不再信任 metadata 自报身份: 网关必须以 HMAC 信封签名。
+	// 生产 (TLS_REQUIRED=1) 未配置即拒绝启动; 开发环境生成进程内随机密钥,
+	// 仅网关与服务端共享, 外部调用方无法获知。
+	internalSecret, err := grpcsecurity.SecretFromEnv(os.Getenv(grpcsecurity.EnvSecret))
+	if err != nil {
+		logger.Fatal("invalid INTERNAL_GRPC_SECRET", zap.Error(err))
+	}
+	if len(internalSecret) == 0 {
+		if tlsRequired {
+			logger.Fatal("INTERNAL_GRPC_SECRET must be set in production (TLS_REQUIRED=1) — refusing to start")
+		}
+		internalSecret, err = grpcsecurity.GenerateSecret()
+		if err != nil {
+			logger.Fatal("failed to generate internal gRPC secret", zap.Error(err))
+		}
+		logger.Warn("INTERNAL_GRPC_SECRET not set — using ephemeral in-process secret (dev only)")
+	}
+
+	grpcSrv, gw := setupHubGRPCServerWithStores(logger, pgStore, pgStore, internalSecret)
 
 	// [P1-2] JWT_SECRET: 管理端 HS256 令牌签名密钥 (Serve() 中还有空值/弱密钥检查)
 	gw.WithJWTSecret(os.Getenv("JWT_SECRET"))
@@ -109,7 +132,6 @@ func main() {
 	// ── TLS ──
 	// 生产 (TLS_REQUIRED=1): 证书缺失即拒绝启动，绝不回退明文 HTTP。
 	// 开发: 未配置 TLS_CERT_FILE 时允许 HTTP；但显式配置了却文件缺失仍视为配置错误。
-	tlsRequired := os.Getenv("TLS_REQUIRED") == "1" || os.Getenv("TLS_REQUIRED") == "true"
 	if cert := os.Getenv("TLS_CERT_FILE"); cert != "" {
 		key := os.Getenv("TLS_KEY_FILE")
 		if key == "" {
@@ -190,7 +212,7 @@ func main() {
 // Extracted for testability — returns the gRPC server and REST gateway.
 // Uses in-memory stores (no persistence).
 func setupHubGRPCServer(logger *zap.Logger) (*grpc.Server, *gateway.RESTGateway) {
-	return setupHubGRPCServerWithStores(logger, nil, nil)
+	return setupHubGRPCServerWithStores(logger, nil, nil, nil)
 }
 
 // setupHubGRPCServerWithStores 与 setupHubGRPCServer 相同，但注入持久化存储。
@@ -199,6 +221,7 @@ func setupHubGRPCServerWithStores(
 	logger *zap.Logger,
 	keyStore service.KeyStore,
 	mailboxStore relay.MailboxStore,
+	internalSecret []byte,
 ) (*grpc.Server, *gateway.RESTGateway) {
 	// ── gRPC Server ──
 	kaParams := keepalive.ServerParameters{
@@ -213,6 +236,8 @@ func setupHubGRPCServerWithStores(
 		grpc.KeepaliveParams(kaParams),
 		grpc.MaxRecvMsgSize(4*1024*1024),
 		grpc.MaxSendMsgSize(4*1024*1024),
+		grpc.ChainUnaryInterceptor(grpcsecurity.UnaryServerInterceptor(internalSecret)),
+		grpc.ChainStreamInterceptor(grpcsecurity.StreamServerInterceptor(internalSecret)),
 	)
 
 	// ── Adapters ──
@@ -309,7 +334,7 @@ func setupHubGRPCServerWithStores(
 	pb_relay.RegisterRelayServiceServer(grpcSrv, relaySvc)
 
 	// ── Gateway (REST -> gRPC) ──
-	gw := gateway.NewRESTGateway(grpcSrv, logger)
+	gw := gateway.NewRESTGateway(grpcSrv, logger).WithInternalAuth(internalSecret)
 
 	reflection.Register(grpcSrv)
 
