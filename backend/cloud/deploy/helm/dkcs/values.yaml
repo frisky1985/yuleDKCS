@@ -197,6 +197,28 @@ hub:
   logFormat: json
   metricsEnabled: true
   metricsPort: 9093
+  # ── 内部 gRPC mTLS ──
+  # 启用前需先创建含 tls.crt / tls.key / ca.crt 的 Secret，
+  # 且证书需同时具备 serverAuth 与 clientAuth 用途（网关复用同一证书）。
+  # 如需"证书缺失即拒绝启动"的强约束，还需设置 TLS_REQUIRED=1；
+  # 该开关同时会影响 REST 侧证书要求，本 chart 尚未内置，需按环境单独配置。
+  grpcTLS:
+    enabled: false
+    # 缺省为 <release>-grpc-tls
+    secretName: ""
+    mountPath: /etc/grpc-tls
+    serverName: localhost
+
+# ── Network Policy ──
+# 与 k8s/networkpolicy.yaml 保持同等语义：hub 默认拒绝入站，
+# 仅放行入口控制器(REST)、监控(指标)与 dkcs(内部 gRPC)。
+networkPolicy:
+  enabled: true
+  ingressControllerNamespace: ingress-nginx
+  monitoringNamespace: monitoring
+  # dkcs 当前并未真正调用 hub gRPC；如确认无跨 Pod 调用可置为 false，
+  # 使 9090 在集群内完全不可达。
+  allowInternalGRPC: true
 
 # ── DKCS Config ──
 dkcs:
