@@ -243,7 +243,12 @@ func (s *KeyManagementService) BindKey(ctx context.Context, req *pb.BindKeyReque
 		zap.String("protocol", req.Protocol.String()),
 	)
 
-	resp := bindKeyCore(ctx, s.registry, s.logger, req)
+	resp, err := bindKeyCore(ctx, s.registry, s.logger, req)
+	if err != nil {
+		// 身份校验失败：不下发、不落库，但必须审计
+		s.auditLog(ctx, "bind_key", req.UserId, req.VehicleId, "", status.Code(err).String())
+		return nil, err
+	}
 
 	if resp.ErrorCode != "" {
 		s.auditLog(ctx, "bind_key", req.UserId, req.VehicleId, "", resp.ErrorCode)

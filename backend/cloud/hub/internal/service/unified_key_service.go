@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"go.uber.org/zap"
+	"google.golang.org/grpc/status"
+
 	pb "github.com/frisky1985/yuleDKCS/backend/cloud/hub/api/v1"
 	"github.com/frisky1985/yuleDKCS/backend/cloud/hub/internal/adapter"
 	"github.com/frisky1985/yuleDKCS/backend/cloud/hub/internal/unified"
@@ -123,7 +125,11 @@ func (s *UnifiedKeyService) BindKey(ctx context.Context, req *pb.BindKeyRequest)
 		zap.String("protocol", req.Protocol.String()),
 	)
 
-	resp := bindKeyCore(ctx, s.adapterRegistry, s.logger, req)
+	resp, err := bindKeyCore(ctx, s.adapterRegistry, s.logger, req)
+	if err != nil {
+		s.auditLog(ctx, "bind_key", req.UserId, req.VehicleId, "", status.Code(err).String())
+		return nil, err
+	}
 
 	if resp.ErrorCode != "" {
 		s.auditLog(ctx, "bind_key", req.UserId, req.VehicleId, "", resp.ErrorCode)

@@ -38,7 +38,7 @@ func TestNewVehicleControlService(t *testing.T) {
 
 func TestVehicleControlService_SendCommand(t *testing.T) {
 	s, d := newTestVehicleSvc(t, PermBitAll)
-	ctx := context.Background()
+	ctx := adminCtx()
 
 	req := &pb.ControlCommandRequest{
 		VehicleId: "VH001",
@@ -66,7 +66,7 @@ func TestVehicleControlService_SendCommand(t *testing.T) {
 
 func TestVehicleControlService_SendCommand_CmdIDFormat(t *testing.T) {
 	s, _ := newTestVehicleSvc(t, PermBitAll)
-	ctx := context.Background()
+	ctx := adminCtx()
 
 	req := &pb.ControlCommandRequest{
 		VehicleId: "VH001",
@@ -87,7 +87,7 @@ func TestVehicleControlService_SendCommand_CmdIDFormat(t *testing.T) {
 
 func TestVehicleControlService_SendCommand_DifferentActions(t *testing.T) {
 	s, d := newTestVehicleSvc(t, PermBitAll)
-	ctx := context.Background()
+	ctx := adminCtx()
 
 	actions := []string{"lock", "unlock", "engine_start", "engine_stop", "trunk_open"}
 	for _, action := range actions {
@@ -112,7 +112,7 @@ func TestVehicleControlService_SendCommand_DifferentActions(t *testing.T) {
 func TestVehicleControlService_SendCommand_EmptyFields(t *testing.T) {
 	s, _ := newTestVehicleSvc(t, PermBitAll)
 
-	_, err := s.SendCommand(context.Background(), &pb.ControlCommandRequest{})
+	_, err := s.SendCommand(adminCtx(), &pb.ControlCommandRequest{})
 	if err == nil {
 		t.Fatal("expected error for empty request")
 	}
@@ -120,7 +120,7 @@ func TestVehicleControlService_SendCommand_EmptyFields(t *testing.T) {
 
 func TestVehicleControlService_SendCommand_KeyNotFound(t *testing.T) {
 	s, _ := newTestVehicleSvc(t, PermBitAll)
-	_, err := s.SendCommand(context.Background(), &pb.ControlCommandRequest{
+	_, err := s.SendCommand(adminCtx(), &pb.ControlCommandRequest{
 		VehicleId: "VH001", Action: "unlock", KeyId: "key-missing",
 	})
 	if err == nil {
@@ -143,7 +143,7 @@ func TestVehicleControlService_SendCommand_NonActiveRejected(t *testing.T) {
 			d := NewMockCommandDispatcher()
 			s.WithCommandDispatcher(d)
 
-			_, err := s.SendCommand(context.Background(), &pb.ControlCommandRequest{
+			_, err := s.SendCommand(adminCtx(), &pb.ControlCommandRequest{
 				VehicleId: "VH001", Action: "unlock", KeyId: "key-001",
 			})
 			if err == nil {
@@ -162,7 +162,7 @@ func TestVehicleControlService_SendCommand_NonActiveRejected(t *testing.T) {
 func TestVehicleControlService_SendCommand_NoPermission(t *testing.T) {
 	// key 只有 lock 权限, 执行 unlock → 权限拒绝
 	s, d := newTestVehicleSvc(t, PermBitLock)
-	_, err := s.SendCommand(context.Background(), &pb.ControlCommandRequest{
+	_, err := s.SendCommand(adminCtx(), &pb.ControlCommandRequest{
 		VehicleId: "VH001", Action: "unlock", KeyId: "key-001",
 	})
 	if err == nil {
@@ -176,7 +176,7 @@ func TestVehicleControlService_SendCommand_NoPermission(t *testing.T) {
 func TestVehicleControlService_SendCommand_DispatcherFailure(t *testing.T) {
 	s, d := newTestVehicleSvc(t, PermBitAll)
 	d.Err = context.DeadlineExceeded
-	_, err := s.SendCommand(context.Background(), &pb.ControlCommandRequest{
+	_, err := s.SendCommand(adminCtx(), &pb.ControlCommandRequest{
 		VehicleId: "VH001", Action: "unlock", KeyId: "key-001",
 	})
 	if err == nil {

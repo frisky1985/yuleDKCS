@@ -78,10 +78,15 @@ func (s *VehicleControlService) SendCommand(ctx context.Context, req *pb.Control
 			fmt.Sprintf("key %s is not active (status=%s)", req.KeyId, rec.Status))
 	}
 
-	// [HUB-4] 3. 权限校验: 请求用户必须是钥匙归属方
-	if req.UserId != "" && rec.OwnerUserID != "" && req.UserId != rec.OwnerUserID {
+	// [HUB-4] 3. 权限校验: 调用方必须已认证，且必须是钥匙归属方（管理员除外）
+	// 注意：不能采信请求体中的 user_id，否则任何调用方都能声明自己是归属方。
+	callerID, callerRole, authErr := requireSelf(ctx, req.UserId)
+	if authErr != nil {
+		return nil, authErr
+	}
+	if rec.OwnerUserID != "" && !isAdminUser(callerRole) && callerID != rec.OwnerUserID {
 		s.logger.Warn("SendCommand: user does not own key",
-			zap.String("user_id", req.UserId),
+			zap.String("user_id", callerID),
 			zap.String("key_id", req.KeyId),
 			zap.String("owner_user_id", rec.OwnerUserID),
 		)

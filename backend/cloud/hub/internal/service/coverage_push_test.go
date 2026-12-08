@@ -134,7 +134,7 @@ func TestCoverage_KeyManagementService_BindKey_StoreKeyRecord(t *testing.T) {
 	reg.Register("XIAOMI", "ICCOA_DK40", adapter.NewICCOAAdapterInDemoMode("XIAOMI", logger))
 
 	s := NewKeyManagementService(reg, logger)
-	ctx := context.Background()
+	ctx := adminCtx()
 
 	req := &pb.BindKeyRequest{
 		VehicleId: "VH-KEY-001",
@@ -211,7 +211,7 @@ func TestCoverage_UnifiedKeyService_AcceptShare_WithAllParams(t *testing.T) {
 	s := NewUnifiedKeyService(reg, logger)
 
 	// Test with all fields set
-	resp, err := s.AcceptShare(context.Background(), &pb.AcceptShareRequest{
+	resp, err := s.AcceptShare(adminCtx(), &pb.AcceptShareRequest{
 		ShareCode: "654321",
 		UserId:    "user-2",
 		DeviceId:  "dev-456",

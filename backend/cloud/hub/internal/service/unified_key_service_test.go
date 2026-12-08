@@ -87,7 +87,7 @@ func TestUnifiedKeyService_BindKey_NoAdapter(t *testing.T) {
 		UserId:    "U001",
 		Vendor:    pb.PhoneVendor_VENDOR_UNSPECIFIED,
 	}
-	resp, err := s.BindKey(context.Background(), req)
+	resp, err := s.BindKey(adminCtx(), req)
 	if err != nil {
 		t.Fatalf("BindKey failed: %v", err)
 	}
@@ -110,7 +110,7 @@ func TestUnifiedKeyService_BindKey_Success(t *testing.T) {
 		Protocol:  pb.Protocol_ICCOA_DK40,
 		KeyType:   pb.KeyType_OWNER,
 	}
-	resp, err := s.BindKey(context.Background(), req)
+	resp, err := s.BindKey(adminCtx(), req)
 	if err != nil {
 		t.Fatalf("BindKey failed: %v", err)
 	}
@@ -330,7 +330,7 @@ func TestUnifiedKeyService_AcceptShare(t *testing.T) {
 	reg := adapter.NewRegistry(logger)
 	s := NewUnifiedKeyService(reg, logger)
 
-	resp, err := s.AcceptShare(context.Background(), &pb.AcceptShareRequest{
+	resp, err := s.AcceptShare(adminCtx(), &pb.AcceptShareRequest{
 		ShareCode: "123456",
 		UserId:    "user-2",
 	})

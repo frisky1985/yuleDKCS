@@ -373,7 +373,7 @@ func TestVerifyKeyOwnership_KeyNotFound(t *testing.T) {
 
 func TestKeyManagementService_BindKey_AdapterNotFound(t *testing.T) {
 	s := newTestKeyMgmtService()
-	ctx := context.Background()
+	ctx := adminCtx()
 
 	req := &pb.BindKeyRequest{
 		VehicleId: "VH001",
@@ -396,7 +396,7 @@ func TestKeyManagementService_BindKey_Success(t *testing.T) {
 	reg.Register("XIAOMI", "ICCOA_DK40", adapter.NewICCOAAdapterInDemoMode("XIAOMI", logger))
 
 	s := NewKeyManagementService(reg, logger)
-	ctx := context.Background()
+	ctx := adminCtx()
 
 	req := &pb.BindKeyRequest{
 		VehicleId:   "VH001",

@@ -239,6 +239,13 @@ func (s *KeyShareService) CreateShare(ctx context.Context, req *pb.CreateShareRe
 		return nil, status.Error(codes.InvalidArgument, "key_id is required")
 	}
 
+	// 发起方身份只能来自认证上下文，且必须是钥匙归属方（管理员除外）。
+	callerID, callerRole, authErr := requireSelf(ctx, req.FromUserId)
+	if authErr != nil {
+		return nil, authErr
+	}
+	req.FromUserId = callerID
+
 	// 校验被分享的钥匙存在 (配置了 keyStore 时)
 	if s.keyStore != nil {
 		rec, err := s.keyStore.GetKeyRecord(ctx, req.KeyId)
@@ -249,6 +256,15 @@ func (s *KeyShareService) CreateShare(ctx context.Context, req *pb.CreateShareRe
 		if rec.Status != "active" {
 			return nil, status.Error(codes.FailedPrecondition,
 				fmt.Sprintf("key %s is not active (status=%s)", req.KeyId, rec.Status))
+		}
+		if rec.OwnerUserID != "" && !isAdminUser(callerRole) && rec.OwnerUserID != callerID {
+			s.logger.Warn("CreateShare: caller does not own key",
+				zap.String("user_id", callerID),
+				zap.String("key_id", req.KeyId),
+				zap.String("owner_user_id", rec.OwnerUserID),
+			)
+			return nil, status.Error(codes.PermissionDenied,
+				hub_error.GetErrorMessage(hub_error.ERR_ACCESS_DENIED))
 		}
 	}
 
@@ -319,6 +335,13 @@ func (s *KeyShareService) AcceptShare(ctx context.Context, req *pb.AcceptShareRe
 		zap.String("user_id", req.UserId),
 		zap.String("vendor", req.Vendor.String()),
 	)
+
+	// 接受者身份只能来自认证上下文：否则调用方可指定任意 user_id 接走他人的分享。
+	acceptorID, _, err := requireSelf(ctx, req.UserId)
+	if err != nil {
+		return nil, err
+	}
+	req.UserId = acceptorID
 
 	if req.ShareCode == "" {
 		return nil, status.Error(codes.InvalidArgument, "share_code is required")

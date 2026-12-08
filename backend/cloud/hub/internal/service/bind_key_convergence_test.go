@@ -6,10 +6,17 @@ import (
 	"testing"
 
 	"go.uber.org/zap"
+	"google.golang.org/grpc/metadata"
 
 	pb "github.com/frisky1985/yuleDKCS/backend/cloud/hub/api/v1"
 	"github.com/frisky1985/yuleDKCS/backend/cloud/hub/internal/adapter"
 )
+
+// bindAuthCtx 模拟拦截器验签后写入上下文的身份。
+func bindAuthCtx(userID, role string) context.Context {
+	md := metadata.New(map[string]string{"user_id": userID, "user_role": role})
+	return metadata.NewIncomingContext(context.Background(), md)
+}
 
 // convergeAdapter 是仅用于本测试的适配器桩，记录调用次数与返回值。
 type convergeAdapter struct {
@@ -70,11 +77,11 @@ func TestBindKeyConvergence_SameResultAndPersist(t *testing.T) {
 	uk := NewUnifiedKeyService(reg, logger)
 	req := bindReq(pb.PhoneVendor_APPLE, pb.Protocol_CCC_DK3, "user-1")
 
-	kmResp, err := km.BindKey(context.Background(), req)
+	kmResp, err := km.BindKey(bindAuthCtx("user-1", "user"), req)
 	if err != nil {
 		t.Fatalf("KeyManagement.BindKey error: %v", err)
 	}
-	ukResp, err := uk.BindKey(context.Background(), req)
+	ukResp, err := uk.BindKey(bindAuthCtx("user-1", "user"), req)
 	if err != nil {
 		t.Fatalf("UnifiedKey.BindKey error: %v", err)
 	}
@@ -111,8 +118,8 @@ func TestBindKeyConvergence_UnknownVendor(t *testing.T) {
 	uk := NewUnifiedKeyService(reg, logger)
 	req := bindReq(pb.PhoneVendor_APPLE, pb.Protocol_CCC_DK3, "user-1")
 
-	kmResp, _ := km.BindKey(context.Background(), req)
-	ukResp, _ := uk.BindKey(context.Background(), req)
+	kmResp, _ := km.BindKey(bindAuthCtx("user-1", "user"), req)
+	ukResp, _ := uk.BindKey(bindAuthCtx("user-1", "user"), req)
 
 	if kmResp.ErrorCode != "ADAPTER_NOT_FOUND" || ukResp.ErrorCode != "ADAPTER_NOT_FOUND" {
 		t.Fatalf("error codes: km=%q uk=%q, want ADAPTER_NOT_FOUND both",
@@ -144,8 +151,8 @@ func TestBindKeyConvergence_EmptyKeyRejected(t *testing.T) {
 			uk := NewUnifiedKeyService(reg, logger)
 			req := bindReq(pb.PhoneVendor_APPLE, pb.Protocol_CCC_DK3, "user-1")
 
-			kmResp, _ := km.BindKey(context.Background(), req)
-			ukResp, _ := uk.BindKey(context.Background(), req)
+			kmResp, _ := km.BindKey(bindAuthCtx("user-1", "user"), req)
+			ukResp, _ := uk.BindKey(bindAuthCtx("user-1", "user"), req)
 
 			if kmResp.ErrorCode != "ADAPTER_INVALID_RESPONSE" ||
 				ukResp.ErrorCode != "ADAPTER_INVALID_RESPONSE" {
@@ -168,8 +175,8 @@ func TestBindKeyConvergence_AdapterError(t *testing.T) {
 	uk := NewUnifiedKeyService(reg, logger)
 	req := bindReq(pb.PhoneVendor_APPLE, pb.Protocol_CCC_DK3, "user-1")
 
-	kmResp, _ := km.BindKey(context.Background(), req)
-	ukResp, _ := uk.BindKey(context.Background(), req)
+	kmResp, _ := km.BindKey(bindAuthCtx("user-1", "user"), req)
+	ukResp, _ := uk.BindKey(bindAuthCtx("user-1", "user"), req)
 
 	if kmResp.ErrorCode != "ADAPTER_ERROR" || ukResp.ErrorCode != "ADAPTER_ERROR" {
 		t.Fatalf("error codes: km=%q uk=%q, want ADAPTER_ERROR both",
@@ -190,7 +197,7 @@ func TestBindKeyConvergence_ProtocolRouting(t *testing.T) {
 	km := NewKeyManagementService(reg, logger)
 	req := bindReq(pb.PhoneVendor_APPLE, pb.Protocol_ICCOA_DK40, "user-1")
 
-	resp, _ := km.BindKey(context.Background(), req)
+	resp, _ := km.BindKey(bindAuthCtx("user-1", "user"), req)
 
 	if resp.GetKey().GetKeyId() != "key-iccoa" {
 		t.Fatalf("key id = %q, want key-iccoa", resp.GetKey().GetKeyId())

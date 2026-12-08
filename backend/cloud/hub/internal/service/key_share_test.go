@@ -35,7 +35,7 @@ func TestNewKeyShareService(t *testing.T) {
 
 func TestKeyShareService_CreateShare_NoAdapter(t *testing.T) {
 	s := mkKeyShareService(t, false)
-	ctx := context.Background()
+	ctx := adminCtx()
 	_ = s.keyStore.SetKey(ctx, &KeyRecord{
 		KeyID: "key-001", OwnerUserID: "user-1", VehicleID: "VH001",
 		Status: "active", AccessBits: PermBitAll,
@@ -68,7 +68,7 @@ func TestKeyShareService_CreateShare_KeyNotFound(t *testing.T) {
 
 func TestKeyShareService_CreateShare_Success(t *testing.T) {
 	s := mkKeyShareService(t, true)
-	ctx := context.Background()
+	ctx := adminCtx()
 	_ = s.keyStore.SetKey(ctx, &KeyRecord{
 		KeyID: "key-001", OwnerUserID: "user-1", VehicleID: "VH001",
 		Status: "active", AccessBits: PermBitAll,
@@ -92,7 +92,7 @@ func TestKeyShareService_CreateShare_Success(t *testing.T) {
 
 func TestKeyShareService_AcceptShare_InvalidCode(t *testing.T) {
 	s := mkKeyShareService(t, true)
-	_, err := s.AcceptShare(context.Background(), &pb.AcceptShareRequest{
+	_, err := s.AcceptShare(adminCtx(), &pb.AcceptShareRequest{
 		ShareCode: "000000",
 		Vendor:    pb.PhoneVendor_XIAOMI,
 	})
@@ -105,7 +105,7 @@ func TestKeyShareService_AcceptShare_InvalidCode(t *testing.T) {
 // → 重复 accept 拒绝 → cancel → get(CANCELLED) → cancel 再拒绝。
 func TestKeyShareService_ShareLifecycle(t *testing.T) {
 	s := mkKeyShareService(t, true)
-	ctx := context.Background()
+	ctx := adminCtx()
 	_ = s.keyStore.SetKey(ctx, &KeyRecord{
 		KeyID: "key-001", OwnerUserID: "user-1", VehicleID: "VH001",
 		Status: "active", AccessBits: PermBitAll,

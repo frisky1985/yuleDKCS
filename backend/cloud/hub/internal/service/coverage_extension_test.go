@@ -141,7 +141,7 @@ func TestUnifiedKeyService_AcceptShare_WithParams(t *testing.T) {
 	reg := adapter.NewRegistry(logger)
 	s := NewUnifiedKeyService(reg, logger)
 
-	resp, err := s.AcceptShare(context.Background(), &pb.AcceptShareRequest{
+	resp, err := s.AcceptShare(adminCtx(), &pb.AcceptShareRequest{
 		ShareCode: "123456",
 		UserId:    "user-2",
 		DeviceId:  "dev-2",
@@ -182,7 +182,7 @@ func TestKeyManagementService_BindKey_AdapterError(t *testing.T) {
 		KeyType:   pb.KeyType_OWNER,
 	}
 
-	resp, err := s.BindKey(context.Background(), req)
+	resp, err := s.BindKey(adminCtx(), req)
 	if err != nil {
 		t.Fatalf("BindKey failed: %v", err)
 	}
@@ -314,7 +314,7 @@ func TestUnifiedKeyService_GetKey_WithBind(t *testing.T) {
 		Protocol:  pb.Protocol_ICCOA_DK40,
 		KeyType:   pb.KeyType_OWNER,
 	}
-	bindResp, err := s.BindKey(context.Background(), req)
+	bindResp, err := s.BindKey(adminCtx(), req)
 	if err != nil {
 		t.Fatalf("BindKey failed: %v", err)
 	}
